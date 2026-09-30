@@ -1,3 +1,5 @@
+🌐 [English](./README.md) | [한국어](./README_KR.md)
+
 # Zephyr RTOS Curriculum Overview
 
 A 23-lab series for learning Zephyr RTOS's API and design philosophy, in order. Each lab is a standalone `.md` file, designed so the concepts build on each other if you go through them in numeric order. It covers everything from thread creation, synchronization/communication tools, and timing control, to multicore and power management on the ESP32-S3, and finally writing a custom device driver.
