@@ -12,6 +12,85 @@ Zephyr에서 실행 단위는 **Thread**입니다. Zephyr는 **컴파일 시점�
 | `k_thread_create(&data, stack, 스택크기, 함수, p1, p2, p3, 우선순위, 옵션, 시작지연)` | 런타임에 동적으로 스레드 생성 |
 | 스택 크기 단위 | **바이트** 단위입니다 |
 
+## k_thread_create
+```
+k_thread_create()는 Zephyr에서 새로운 스레드를 생성하고 실행하는 함수입니다.
+
+k_tid_t k_thread_create(
+    struct k_thread   *new_thread,
+    k_thread_stack_t  *stack,
+    size_t            stack_size,
+    k_thread_entry_t  entry,
+    void              *p1,
+    void              *p2,
+    void              *p3,
+    int               prio,
+    uint32_t          options,
+    k_timeout_t       delay
+);
+```
+
+각 인자의 의미는 다음과 같습니다.
+| 인자 | 의미 |
+|---|---|
+| `new_thread` | 스레드 정보를 저장할 `struct k_thread` 주소 |
+| `stack` | 스레드가 사용할 스택 주소 |
+| `stack_size` | 스택 크기 |
+| `entry` | 스레드가 실행할 함수 |
+| `p1` | 스레드 함수의 첫 번째 인자 |
+| `p2` | 두 번째 인자 |
+| `p3` | 세 번째 인자 |
+| `prio` | 스레드 우선순위 |
+| `options` | 스레드 옵션 |
+| `delay` | 스레드 시작 지연 시간 |
+
+## K_THREAD_DEFINE
+K_THREAD_DEFINE는 스레드를 정적으로 생성하는 매크로입니다.
+k_thread_create()보다 코드가 간단합니다.
+
+```
+K_THREAD_DEFINE(
+    name,
+    stack_size,
+    entry,
+    p1,
+    p2,
+    p3,
+    priority,
+    options,
+    delay    // ms unit
+);
+
+k_thread_create()의 지연 인자와 달리 K_THREAD_DEFINE()에서는 보통 숫자 형태의 밀리초를 사용합니다.
+
+```
+이 매크로 하나가 내부적으로 다음 작업을 대신합니다.
+- 스레드 스택 생성
+- struct k_thread 생성
+- k_thread_create() 호출
+- 스레드 실행 시작
+따라서 다음을 직접 작성하지 않아도 됩니다.
+
+```
+K_THREAD_STACK_DEFINE(my_stack, STACK_SIZE);
+struct k_thread my_thread_data;
+```
+
+## k_thread_create()와 비교
+| 구분 | `K_THREAD_DEFINE` | `k_thread_create()` |
+|---|---|---|
+| 생성 방식 | 정적 생성 | 함수로 생성 |
+| 스택 선언 | 자동 처리 | 직접 선언 |
+| `struct k_thread` | 자동 처리 | 직접 선언 |
+| 코드 길이 | 짧음 | 김 |
+| 실행 중 동적 생성 | 부적합 | 적합 |
+| 일반적인 사용 | 프로그램 시작 시 고정 스레드 | 필요할 때 스레드 생성 |
+
+즉, 프로그램 시작부터 계속 사용할 스레드는 보통 다음처럼 작성합니다.
+```
+K_THREAD_DEFINE(my_thread, 1024, my_thread_entry,
+                NULL, NULL, NULL, 5, 0, 0);
+```
 ## 코드
 
 ```c
