@@ -9,6 +9,27 @@
 - `k_yield()`: 현재 스레드가 자발적으로 CPU를 양보 — 같은(또는 더 높은) 우선순위의 다른 Ready 스레드에게 순서를 넘김
 - Zephyr의 Time-slicing(`CONFIG_TIMESLICING`)은 **선점형(preemptible) 스레드에만** 적용됩니다 — 협조적 스레드는 정의상 "스스로 양보하기 전까지 실행 유지"이므로 애초에 강제 교대 대상이 아닙니다
 
+## k_yield()
+k_yield()는 현재 스레드가 CPU 사용을 잠시 양보하도록 하는 함수입니다.
+```
+void thread_a(void *p1, void *p2, void *p3)
+{
+    while (1) {
+        printk("A\n");
+
+        k_yield();
+    }
+}
+```
+k_yield()는 시간을 기다리는 함수가 아닙니다. 다른 실행 가능한 스레드가 없으면 즉시 다시 현재 스레드가 실행될 수도 있습니다.
+## 주의할 점
+다음 코드는 계속 CPU를 사용할 수 있습니다.
+```
+while (1) {
+    do_something();
+    k_yield();
+}
+```
 ## 코드 (문제 상황 — yield 없음)
 
 ```c
