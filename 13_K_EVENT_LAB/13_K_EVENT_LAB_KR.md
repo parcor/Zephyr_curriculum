@@ -21,6 +21,180 @@ CONFIG_EVENTS=y
 | `k_event_wait(&event, bits, reset, 대기시간)` | 지정한 비트들 중 **아무거나 하나**라도 켜지면 반환 |
 | `k_event_wait_all(&event, bits, reset, 대기시간)` | 지정한 비트들이 **전부** 켜져야 반환 |
 
+## k_event()
+k_event는 스레드나 ISR이 발생시킨 여러 종류의 이벤트를 비트(bit)로 전달하는 기능입니다.
+세마포어가 “신호가 왔다/안 왔다”를 전달한다면, k_event는 다음처럼 이벤트 종류를 구분할 수 있습니다.
+```
+bit 0: 버튼 입력
+bit 1: UART 수신
+bit 2: 센서 측정 완료
+```
+# 1. 이벤트 정의
+```
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+
+K_EVENT_DEFINE(my_event);
+
+#define EVENT_BUTTON  BIT(0)
+#define EVENT_UART    BIT(1)
+#define EVENT_SENSOR  BIT(2)
+```
+K_EVENT_DEFINE()으로 선언하면 이벤트 값은 처음에 0입니다.
+# 2. 이벤트 발생시키기
+```
+k_event_post(&my_event, EVENT_BUTTON);
+```
+이 코드는 버튼 이벤트를 발생시킵니다.
+여러 이벤트를 동시에 발생시킬 수도 있습니다.
+```
+k_event_post(&my_event,
+             EVENT_BUTTON | EVENT_UART);
+```
+k_event_post()는 기존 이벤트에 새로운 이벤트를 추가합니다.
+
+예를 들어:
+```
+k_event_post(&my_event, EVENT_BUTTON);
+k_event_post(&my_event, EVENT_UART);
+```
+그러면 내부 이벤트 값은 다음과 같습니다.
+```
+EVENT_BUTTON | EVENT_UART
+= bit 0 | bit 1
+```
+k_event_post()는 ISR에서도 사용할 수 있습니다. 
+# 3. 이벤트 기다리기: 하나라도 발생하면 통과
+```
+uint32_t events;
+
+events = k_event_wait(&my_event,
+                      EVENT_BUTTON | EVENT_UART,
+                      false,
+                      K_FOREVER);
+```
+함수 형식은 다음과 같습니다.
+```
+k_event_wait(
+    &이벤트,
+    기다릴_이벤트_비트,
+    reset,
+    timeout
+);
+```
+# 4. 모든 이벤트가 발생할 때까지 기다리기
+```
+uint32_t events;
+
+events = k_event_wait_all(&my_event,
+                          EVENT_BUTTON | EVENT_UART,
+                          false,
+                          K_FOREVER);
+```
+위 코드는 다음 두 이벤트가 모두 발생해야 깨어납니다.
+```
+EVENT_BUTTON 발생
++ EVENT_UART 발생
+= 스레드 실행
+```
+k_event_wait()는 OR 조건이고, k_event_wait_all()은 AND 조건입니다.
+# 5. 전체 예제
+```
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+
+K_EVENT_DEFINE(my_event);
+
+#define EVENT_BUTTON  BIT(0)
+#define EVENT_UART    BIT(1)
+
+void worker_thread(void *p1, void *p2, void *p3)
+{
+    uint32_t events;
+
+    while (1) {
+        events = k_event_wait(&my_event,
+                              EVENT_BUTTON | EVENT_UART,
+                              false,
+                              K_FOREVER);
+
+        if (events & EVENT_BUTTON) {
+            printk("Button pressed\n");
+        }
+
+        if (events & EVENT_UART) {
+            printk("UART data received\n");
+        }
+    }
+}
+
+K_THREAD_DEFINE(worker_tid,
+                1024,
+                worker_thread,
+                NULL,
+                NULL,
+                NULL,
+                5,
+                0,
+                0);
+
+int main(void)
+{
+    k_sleep(K_SECONDS(1));
+
+    k_event_post(&my_event, EVENT_BUTTON);
+
+    k_sleep(K_SECONDS(1));
+
+    k_event_post(&my_event, EVENT_UART);
+
+    return 0;
+}
+```
+`reset` 인자
+```
+k_event_wait(&my_event, EVENT_BUTTON, false, K_FOREVER);
+```
+- false: 현재 이벤트를 지우지 않음
+- true: 기다리기 전에 현재 이벤트를 지움
+따라서 false이면 이미 발생했던 이벤트가 계속 남아 있어서 다음 `k_event_wait()`에서도 다시 감지될 수 있습니다.
+
+이벤트를 한 번 처리한 뒤 안전하게 지우려면 최신 Zephyr에서는 다음 함수를 사용할 수 있습니다.
+```
+events = k_event_wait_safe(&my_event,
+                           EVENT_BUTTON | EVENT_UART,
+                           false,
+                           K_FOREVER);
+```
+k_event_wait_safe()는 감지한 이벤트를 원자적으로 지우므로 여러 스레드가 같은 이벤트를 기다릴 때 더 안전합니다.
+# k_event_set()과 k_event_post() 차이
+```
+k_event_post(&my_event, EVENT_BUTTON);
+```
+기존 이벤트에 추가합니다.
+```
+기존: UART
+post BUTTON
+결과: UART + BUTTON
+```
+반면:
+```
+k_event_set(&my_event, EVENT_BUTTON);
+```
+현재 이벤트 값을 새 값으로 바꿉니다.
+```
+기존: UART
+set BUTTON
+결과: BUTTON
+```
+## 세마포어·메시지 큐와 비교
+
+| 기능 | 전달하는 것 |
+|---|---|
+| `k_sem` | 신호 또는 개수 |
+| `k_event` | 여러 종류의 이벤트 상태 |
+| `k_msgq` | 실제 데이터 |
+
 ## 코드
 
 ```c

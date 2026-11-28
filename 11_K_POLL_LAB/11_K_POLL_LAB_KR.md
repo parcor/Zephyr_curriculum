@@ -22,6 +22,154 @@ CONFIG_POLL=y
 | `k_poll(events, 개수, 대기시간)` | 이벤트 배열 중 하나라도 발생할 때까지 대기 |
 | `event.state` | 대기가 풀린 뒤, 어떤 이벤트가 실제로 발생했는지 확인 |
 
+
+# k_poll()은 여러 개의 대기 조건을 동시에 감시하는 함수입니다.
+
+예를 들어 한 스레드가 다음을 모두 기다릴 수 있습니다.
+- 버튼 세마포어
+- UART 메시지 큐
+- 센서 이벤트
+- 폴 신호
+```
+버튼 발생 ─┐
+UART 수신 ─┼─> k_poll() ─> 현재 스레드 실행
+센서 완료 ─┘
+```
+# 기본 형식
+```
+int k_poll(struct k_poll_event *events,
+           int num_events,
+           k_timeout_t timeout);
+```
+# 예제: 세마포어와 메시지 큐를 동시에 기다리기
+```
+#include <zephyr/kernel.h>
+
+K_SEM_DEFINE(button_sem, 0, 1);
+
+struct uart_msg {
+    char data[32];
+};
+
+K_MSGQ_DEFINE(uart_msgq,
+              sizeof(struct uart_msg),
+              4,
+              4);
+```
+폴 이벤트를 정의합니다.
+```
+struct k_poll_event poll_events[2];
+```
+초기화합니다.
+```
+k_poll_event_init(&poll_events[0],
+                  K_POLL_TYPE_SEM_AVAILABLE,
+                  K_POLL_MODE_NOTIFY_ONLY,
+                  &button_sem);
+
+k_poll_event_init(&poll_events[1],
+                  K_POLL_TYPE_MSGQ_DATA_AVAILABLE,
+                  K_POLL_MODE_NOTIFY_ONLY,
+                  &uart_msgq);
+```
+스레드에서 기다립니다.
+```
+void worker_thread(void *p1, void *p2, void *p3)
+{
+    int ret;
+
+    k_poll_event_init(&poll_events[0],
+                      K_POLL_TYPE_SEM_AVAILABLE,
+                      K_POLL_MODE_NOTIFY_ONLY,
+                      &button_sem);
+
+    k_poll_event_init(&poll_events[1],
+                      K_POLL_TYPE_MSGQ_DATA_AVAILABLE,
+                      K_POLL_MODE_NOTIFY_ONLY,
+                      &uart_msgq);
+
+    while (1) {
+        poll_events[0].state = K_POLL_STATE_NOT_READY;
+        poll_events[1].state = K_POLL_STATE_NOT_READY;
+
+        ret = k_poll(poll_events,
+                     2,
+                     K_FOREVER);
+
+        if (ret != 0) {
+            printk("k_poll failed: %d\n", ret);
+            continue;
+        }
+
+        if (poll_events[0].state &
+            K_POLL_STATE_SEM_AVAILABLE) {
+
+            printk("Button event\n");
+
+            /*
+             * k_poll()은 세마포어를
+             * 실제로 가져가지 않습니다.
+             */
+            k_sem_take(&button_sem, K_NO_WAIT);
+        }
+
+        if (poll_events[1].state &
+            K_POLL_STATE_MSGQ_DATA_AVAILABLE) {
+
+            struct uart_msg msg;
+
+            printk("UART message available\n");
+
+            /*
+             * 실제 메시지는 여기서 꺼냅니다.
+             */
+            k_msgq_get(&uart_msgq,
+                       &msg,
+                       K_NO_WAIT);
+
+            printk("Message: %s\n", msg.data);
+        }
+    }
+}
+```
+# 중요한 점
+k_poll()은 이벤트가 발생했는지만 알려줍니다. 실제 객체를 가져가는 동작은 별도로 해야 합니다.
+```
+k_poll();              // 준비되었는지 확인
+k_sem_take();          // 세마포어 가져오기
+k_msgq_get();          // 메시지 꺼내기
+```
+Zephyr 공식 문서에서도 k_poll()이 세마포어를 자동으로 획득하지 않으므로, 반환 후 k_sem_take() 등을 호출해야 한다고 설명합니다
+# 대기 시간
+무한히 기다리기
+```
+k_poll(poll_events, 2, K_FOREVER);
+```
+기다리지 않고 확인하기
+```
+k_poll(poll_events, 2, K_NO_WAIT);
+```
+1초 동안 기다리기
+```
+int ret = k_poll(poll_events, 2, K_SECONDS(1));
+
+if (ret == -EAGAIN) {
+    printk("Timeout\n");
+}
+```
+# `k_poll()` 과 `k_event()` 차이
+| 구분 | `k_poll()` | `k_event()` |
+|---|---|---|
+| 감시 대상 | 세마포어, 메시지 큐, FIFO 등 | 32비트 이벤트 플래그 |
+| 목적 | 여러 커널 객체 중 하나 기다리기 | 여러 이벤트 종류 구분 |
+| 실제 데이터 | 큐에서 꺼낼 수 있음 | 데이터는 전달하지 않음 |
+| 예 | 버튼 세마포어 또는 UART 큐 | 버튼 이벤트 또는 센서 이벤트 |
+```
+k_event_wait(); // 이벤트 비트들을 기다림
+k_poll();       // 여러 커널 객체를 동시에 기다림
+```
+k_poll()은 일반적으로 스레드에서 사용하고, ISR에서는 대기하지 않습니다. K_NO_WAIT을 사용하는 즉시 확인 방식은 별도로 고려할 수 있습니다
+
 ## 코드
 
 ```c
